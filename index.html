@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Outdoor Conditions Likelihood (NASA)</title>
+
+  <!-- Bootstrap 5 -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <!-- Bootstrap Icons -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <!-- Leaflet -->
+  <link href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet" />
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root{ --card:#0f1a2e; --muted:#9fb0c9; --accent:#5aa9ff; }
+    body{ background:linear-gradient(180deg,#0b1220 0%,#0d1730 100%); color:#ebf3ff; }
+    .card{ background:linear-gradient(180deg,#0f1a2e 0%, #0c1527 100%); border:1px solid #1e2a44; border-radius:16px; box-shadow:0 8px 40px rgba(10,20,40,.45); }
+    .map{ height:360px; border-radius:14px; overflow:hidden; }
+    .badge-chip{ background:#0e1b31; border:1px solid #27406b; color:#9ec2ff; cursor:pointer; }
+    .stat{ background:#0e1830; border:1px solid #1f2c47; border-radius:12px; padding:10px }
+    .stat .v{ font-size:1.4rem; font-weight:700 }
+    .small-muted{ color:#9fb0c9; font-size:.85rem }
+    canvas{ background:transparent; }
+    #srch-list{ position:absolute; z-index:1000; width:100%; max-height:220px; overflow:auto; }
+    #srch-wrap{ position:relative; }
+    .progress{ background:#0e1830 }
+    .progress-bar{ transition: width .25s ease-in-out }
+    .sr-only{ position:absolute; left:-9999px }
+    footer a { color: #9ec2ff; }
+    .wx-card{ background:#0e1830; border:1px solid #1f2c47; border-radius:14px; padding:12px; margin-bottom:10px }
+    .wx-row{ display:flex; align-items:center; gap:12px }
+    .wx-icon svg{ width:44px; height:44px; display:block }
+    .wx-temp{ font-size:1.9rem; font-weight:800; line-height:1 }
+    .wx-desc{ color:var(--muted); font-size:.9rem }
+    .wx-extra{ margin-left:auto; text-align:right; color:var(--muted); font-size:.85rem }
+    .wx-forecast{ display:flex; gap:10px; flex-wrap:wrap; margin-top:8px }
+    .wx-tile{ background:#0f1a2e; border:1px solid #1f2c47; border-radius:12px; padding:8px 10px; width:85px; text-align:center }
+    .wx-tile .d{ font-size:.8rem; color:#9fb0c9 }
+    .wx-tile .t{ font-weight:700 }
+    .wx-tile svg{ width:28px; height:28px; margin:4px auto }
+  </style>
+</head>
+<body>
+<div class="container py-3">
+  <div class="d-flex align-items-center justify-content-between mb-2">
+    <h1 class="h5 m-0">Outdoor Conditions Likelihood <span class="text-secondary">(NASA data)</span></h1>
+    <div class="d-flex gap-2">
+      <button id="btn-theme" class="btn btn-outline-light btn-sm" type="button" aria-label="Toggle theme">Toggle theme</button>
+      <button class="btn btn-outline-info btn-sm" data-bs-toggle="modal" data-bs-target="#resModal" type="button">Resources</button>
+      <button id="btn-run" class="btn btn-primary btn-sm" type="button">Compute</button>
+    </div>
+  </div>
+
+  <div class="progress mb-3" role="progressbar" aria-label="Loading" style="height:6px; display:none" id="progress-wrap">
+    <div class="progress-bar" style="width:0%" id="progress-bar"></div>
+  </div>
+
+  <div class="row g-3">
+    <!-- Left: Location & Date -->
+    <div class="col-lg-4">
+      <div class="card h-100">
+        <div class="card-body">
+          <h2 class="h6">Location & Date</h2>
+          <div class="text-secondary small mb-2">Type a city (autocomplete) or pick on map.</div>
+
+          <div class="row g-2">
+            <div class="col-12">
+              <label class="form-label small" for="inp-city">Search city</label>
+              <div id="srch-wrap">
+                <input class="form-control form-control-sm" id="inp-city" placeholder="e.g., Hyderabad Pakistan" />
+                <div id="srch-list" class="list-group d-none"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row g-2 mt-2">
+            <div class="col-4">
+              <label class="form-label small" for="inp-lat">Latitude</label>
+              <input type="number" step="0.0001" class="form-control form-control-sm" id="inp-lat" />
+            </div>
+            <div class="col-4">
+              <label class="form-label small" for="inp-lon">Longitude</label>
+              <input type="number" step="0.0001" class="form-control form-control-sm" id="inp-lon" />
+            </div>
+            <div class="col-4">
+              <label class="form-label small" for="inp-window">Window ±days</label>
+              <input type="number" min="0" max="30" class="form-control form-control-sm" id="inp-window" value="7" />
+            </div>
+          </div>
+
+          <div class="mt-2">
+            <label class="form-label small" for="inp-date">Target date</label>
+            <input type="date" class="form-control form-control-sm" id="inp-date" />
+            <div class="small text-secondary">We use this day-of-year across all years.</div>
+          </div>
+
+          <div class="mt-3"><div id="map" class="map" role="img" aria-label="Map"></div></div>
+          <div class="d-flex align-items-center gap-2 mt-2 small text-secondary">
+            <i class="bi bi-geo-alt" aria-hidden="true"></i>
+            <span id="lbl-place">—</span>
+          </div>
+
+          <div class="d-flex gap-2 mt-2 align-items-center">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="chk-units" checked />
+              <label class="form-check-label small" for="chk-units">Units: <span id="lbl-units">°C</span></label>
+            </div>
+            <select id="sel-wind" class="form-select form-select-sm" style="width:140px" aria-label="Wind unit">
+              <option value="mps" selected>Wind m/s</option>
+              <option value="kmh">Wind km/h</option>
+            </select>
+            <div class="form-check form-switch ms-auto">
+              <input class="form-check-input" type="checkbox" id="chk-strict" />
+              <label class="form-check-label small" for="chk-strict">Strict NASA-only inputs</label>
+            </div>
+          </div>
+
+          <div class="d-flex gap-2 mt-3">
+            <button class="btn btn-primary btn-sm" id="btn-run-2" type="button">Compute</button>
+            <button class="btn btn-outline-light btn-sm" id="btn-reset" type="button">Reset</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Middle: Thresholds -->
+    <div class="col-lg-4">
+      <div class="card h-100">
+        <div class="card-body">
+          <h2 class="h6">Thresholds</h2>
+          <div class="text-secondary small mb-2">Adjust what counts as “very” hot/cold/windy/wet/uncomfortable.</div>
+          <div class="row g-3">
+            <div class="col-6">
+              <label class="form-label small">Very Hot (<span id="lbl-hot-unit">°C</span>) <span id="lbl-hot" class="float-end">32.2</span></label>
+              <input type="range" min="20" max="50" step="0.5" value="32.2" class="form-range" id="rng-hot" />
+            </div>
+            <div class="col-6">
+              <label class="form-label small">Very Cold (<span id="lbl-cold-unit">°C</span>) <span id="lbl-cold" class="float-end">0.0</span></label>
+              <input type="range" min="-20" max="15" step="0.5" value="0" class="form-range" id="rng-cold" />
+            </div>
+            <div class="col-6">
+              <label class="form-label small">Very Windy (<span id="lbl-wind-unit">m/s</span>) <span id="lbl-wind" class="float-end">8.0</span></label>
+              <input type="range" min="2" max="20" step="0.5" value="8" class="form-range" id="rng-wind" />
+            </div>
+            <div class="col-6">
+              <label class="form-label small">Very Wet (mm/day) <span id="lbl-wet" class="float-end">10</span></label>
+              <input type="range" min="1" max="50" step="1" value="10" class="form-range" id="rng-wet" />
+            </div>
+            <div class="col-12">
+              <label class="form-label small">Uncomfortable Heat Index (<span id="lbl-hi-unit">°C</span>) <span id="lbl-hi" class="float-end">38.0</span></label>
+              <input type="range" min="25" max="50" step="0.5" value="38" class="form-range" id="rng-hi" />
+            </div>
+          </div>
+          <div class="mt-2 d-flex flex-wrap gap-2">
+            <span class="badge rounded-pill badge-chip" data-preset="default">Default</span>
+            <span class="badge rounded-pill badge-chip" data-preset="heat">Heat risk</span>
+            <span class="badge rounded-pill badge-chip" data-preset="rain">Heavy rain</span>
+            <span class="badge rounded-pill badge-chip" data-preset="wind">Windy</span>
+            <span class="badge rounded-pill badge-chip" data-preset="cold">Cold snap</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Results, Weather & Charts -->
+    <div class="col-lg-4">
+      <div class="card h-100">
+        <div class="card-body">
+          <h2 class="h6">Results</h2>
+
+          <!-- Current Weather -->
+          <div class="wx-card" id="wx-card">
+            <div class="wx-row">
+              <div class="wx-icon" id="cw-icon" aria-hidden="true"></div>
+              <div>
+                <div class="wx-temp" id="cw-temp">—</div>
+                <div class="wx-desc" id="cw-desc">Live weather</div>
+              </div>
+              <div class="wx-extra" id="cw-extra">—</div>
+            </div>
+            <div class="wx-forecast" id="cw-forecast" aria-live="polite"></div>
+            <div class="small text-secondary mt-1" id="cw-note">
+              Live: Open-Meteo. Toggle “Strict NASA-only inputs” to disable.
+            </div>
+          </div>
+
+          <div class="text-secondary small mb-2">Historical likelihood near your selected day</div>
+          <div class="row g-2 mb-2">
+            <div class="col-6 col-sm-4"><div class="stat"><div class="small text-secondary">Very Hot</div><div class="v" id="v-hot">–</div></div></div>
+            <div class="col-6 col-sm-4"><div class="stat"><div class="small text-secondary">Very Cold</div><div class="v" id="v-cold">–</div></div></div>
+            <div class="col-6 col-sm-4"><div class="stat"><div class="small text-secondary">Very Windy</div><div class="v" id="v-wind">–</div></div></div>
+            <div class="col-6 col-sm-4"><div class="stat"><div class="small text-secondary">Very Wet</div><div class="v" id="v-wet">–</div></div></div>
+            <div class="col-6 col-sm-4"><div class="stat"><div class="small text-secondary">Uncomfortable</div><div class="v" id="v-hi">–</div></div></div>
+          </div>
+          <div id="summary" class="small-muted mb-2">—</div>
+
+          <ul class="nav nav-pills nav-fill gap-2 mb-2" id="tablist">
+            <li class="nav-item"><button class="nav-link active" data-target="tab-prob" type="button">Probabilities</button></li>
+            <li class="nav-item"><button class="nav-link" data-target="tab-trend" type="button">Trends</button></li>
+            <li class="nav-item"><button class="nav-link" data-target="tab-hist" type="button">Tmax Dist</button></li>
+          </ul>
+
+          <div id="tab-prob" class="tab-pane p-1">
+            <canvas id="chart-bar" height="220"></canvas>
+            <div class="mt-2"><button class="btn btn-outline-light btn-sm" id="dl-bar" type="button">Download PNG</button></div>
+          </div>
+          <div id="tab-trend" class="tab-pane p-1 d-none">
+            <canvas id="chart-line" height="240"></canvas>
+            <div class="mt-2"><button class="btn btn-outline-light btn-sm" id="dl-line" type="button">Download PNG</button></div>
+          </div>
+          <div id="tab-hist" class="tab-pane p-1 d-none">
+            <canvas id="chart-hist" height="220"></canvas>
+            <div class="mt-2"><button class="btn btn-outline-light btn-sm" id="dl-hist" type="button">Download PNG</button></div>
+          </div>
+
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            <button class="btn btn-secondary btn-sm" id="dl-csv" type="button">CSV</button>
+            <button class="btn btn-secondary btn-sm" id="dl-json" type="button">JSON</button>
+          </div>
+
+          <div class="small-muted mt-3">
+            Data: NASA POWER (1981–present). Basemap: NASA GIBS (fallback: OSM). Historical odds only — not a forecast.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Footer disclaimer -->
+<footer class="container small-muted py-3">
+  <p class="mb-1">NASA does not endorse any non-U.S. Government entity and is not responsible for information contained on non-U.S. Government websites. For non-U.S. Government websites, participants must comply with any data use parameters of that specific website.</p>
+  <p class="mb-0">Data sources used here: <strong>NASA POWER</strong> (temporal/daily/point) and <strong>NASA GIBS</strong> (BlueMarble tiles). Live weather: <strong>Open-Meteo</strong> (non-U.S. Gov). This app computes historical likelihoods; it is <em>not</em> a forecast.</p>
+</footer>
+
+<!-- Resources Modal -->
+<div class="modal fade" id="resModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content" style="background:#0f1a2e;border:1px solid #1e2a44">
+      <div class="modal-header">
+        <h5 class="modal-title">NASA Data & Resources</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body small">
+        <ul>
+          <li><a href="https://power.larc.nasa.gov/docs/services/api/temporal/daily/" target="_blank" rel="noopener">NASA POWER Temporal Daily API</a></li>
+          <li><a href="https://nasa-gibs.github.io/gibs-api-docs/access-basics/" target="_blank" rel="noopener">GIBS Access Basics (WMTS/XYZ)</a></li>
+          <li><a href="https://giovanni.gsfc.nasa.gov/giovanni/" target="_blank" rel="noopener">Giovanni</a> — visualize/analyze many variables</li>
+          <li><a href="https://search.earthdata.nasa.gov/" target="_blank" rel="noopener">Earthdata Search</a> — find & subset datasets</li>
+          <li><a href="https://www.earthdata.nasa.gov/learn/tutorials" target="_blank" rel="noopener">Data Access Tutorials</a></li>
+        </ul>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary btn-sm" data-bs-dismiss="modal" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- JS libs -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+// ---------------- State ----------------
+const state = {
+  lat: 24.8607, lon: 67.0011, label: "Karachi (default)",
+  dateISO: new Date().toISOString().slice(0,10),
+  windowDays: 7,
+  unitsC: true, windUnit: "mps",
+  thrHotC: 32.2, thrColdC: 0, thrWindMS: 8, thrWetMM: 10, thrHIC: 38,
+  sample: [],
+  charts: { bar:null, line:null, hist:null },
+  autoTimer: null,
+  strictNASA: false,
+  lastMeta: null,
+  weather: null // {source:'open-meteo'|'nasa', current:{}, daily:[]}
+};
+
+// ---------------- Helpers ----------------
+const $ = (q) => document.querySelector(q);
+const $$ = (q) => document.querySelectorAll(q);
+const NL = "\n";
+
+function setProgress(v, show=true){
+  const wrap = $("#progress-wrap"), bar = $("#progress-bar");
+  if(show){ wrap.style.display="block"; bar.style.width = `${v}%`; }
+  else { wrap.style.display="none"; bar.style.width = "0%"; }
+}
+
+function doy(date){ const start = new Date(date.getFullYear(),0,0); return Math.floor((date - start)/86400000); }
+function parseYMD(yyyymmdd){ const y=+yyyymmdd.slice(0,4), m=+yyyymmdd.slice(4,6)-1, d=+yyyymmdd.slice(6,8); return new Date(y,m,d); }
+function wrapDiff(a,b){ let d=a-b; if(d>182) d-=365; if(d<-182) d+=365; return d; }
+function CtoF(c){ return c*9/5+32; } function FtoC(f){ return (f-32)*5/9; }
+function msToKmh(ms){ return ms*3.6; } function kmhToMs(kmh){ return kmh/3.6; }
+function round1(x){ return Math.round(x*10)/10; }
+
+// NEW: Heat Index in °C (Rothfusz regression w/ adjustments)
+function heatIndexC(tC, rh){
+  if(tC == null || rh == null) return null;
+  const tF = CtoF(tC);
+  // If temperature is mild, use simple approximation then back to °C
+  if(tF < 80) {
+    const hiF = 0.5*(tF + 61.0 + ((tF-68.0)*1.2) + (rh*0.094));
+    return FtoC(hiF);
+  }
+  // Rothfusz regression (NOAA)
+  let hiF =
+    -42.379 + 2.04901523*tF + 10.14333127*rh
+    - 0.22475541*tF*rh - 0.00683783*tF*tF - 0.05481717*rh*rh
+    + 0.00122874*tF*tF*rh + 0.00085282*tF*rh*rh - 0.00000199*tF*tF*rh*rh;
+
+  // adjustments
+  if(rh < 13 && tF >= 80 && tF <= 112){
+    hiF -= ((13 - rh)/4) * Math.sqrt((17 - Math.abs(tF-95))/17);
+  } else if(rh > 85 && tF >= 80 && tF <= 87){
+    hiF += ((rh - 85)/10) * ((87 - tF)/5);
+  }
+  return FtoC(hiF);
+}
+
+// Weather unit helpers
+function fmtTempC(c){ return state.unitsC ? `${round1(c)}°C` : `${round1(CtoF(c))}°F`; }
+function fmtTempRangeC(cmin, cmax){ return state.unitsC ? `${Math.round(cmax)}° / ${Math.round(cmin)}°` : `${Math.round(CtoF(cmax))}° / ${Math.round(CtoF(cmin))}°`; }
+function fmtWind(ms){
+  if(state.windUnit==='kmh') return `${Math.round(msToKmh(ms))} km/h`;
+  return `${Math.round(ms)} m/s`;
+}
+
+// NEW: generic blob downloader (used by CSV/JSON buttons)
+function downloadBlob(content, filename, mime="application/octet-stream"){
+  const blob = new Blob([content], {type:mime});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// NEW: CSV exporter including meta header
+function toCSVWithMeta(rows, meta){
+  const metaLines = [
+    "source,"+JSON.stringify(meta.source),
+    "url,"+JSON.stringify(meta.url),
+    "lat,"+meta.location.lat,
+    "lon,"+meta.location.lon,
+    "targetDate,"+meta.targetDate,
+    "windowDays,"+meta.windowDays,
+    "thrHotC,"+meta.thresholds.hot_C,
+    "thrColdC,"+meta.thresholds.cold_C,
+    "thrWindMS,"+meta.thresholds.wind_mps,
+    "thrWetMM,"+meta.thresholds.wet_mm,
+    "thrHIC,"+meta.thresholds.hi_C,
+    "retrievedAt,"+JSON.stringify(meta.retrievedAt)
+  ].join(NL);
+
+  const header = ["date","tmax","tmin","wind","precip","rh","heat_indexC"].join(",");
+  const body = rows.map(r => [r.date,r.tmax,r.tmin,r.wind,r.precip,r.rh, (r.hi==null?"":r.hi.toFixed(2))].join(",")).join(NL);
+  return metaLines + NL + NL + header + NL + body + NL;
+}
+
+// Weather icon (minimal inline SVG set)
+function wxIcon(code){
+  const svg = (p)=>`<svg viewBox="0 0 64 64" role="img" aria-label="${p.label}">${p.body}</svg>`;
+  const sun = {label:'Clear', body:'<circle cx="32" cy="32" r="12" fill="#ffd166"/><g stroke="#ffd166" stroke-width="4"><line x1="32" y1="4" x2="32" y2="16"/><line x1="32" y1="48" x2="32" y2="60"/><line x1="4" y1="32" x2="16" y2="32"/><line x1="48" y1="32" x2="60" y2="32"/><line x1="12" y1="12" x2="20" y2="20"/><line x1="44" y1="44" x2="52" y2="52"/><line x1="12" y1="52" x2="20" y2="44"/><line x1="44" y1="20" x2="52" y2="12"/></g>'};
+  const cloud = {label:'Cloudy', body:'<ellipse cx="38" cy="36" rx="18" ry="12" fill="#cbd5e1"/><ellipse cx="26" cy="40" rx="14" ry="10" fill="#e2e8f0"/>'};
+  const rain = {label:'Rain', body: cloud.body + '<g stroke="#60a5fa" stroke-width="3"><line x1="24" y1="48" x2="20" y2="58"/><line x1="34" y1="48" x2="30" y2="58"/><line x1="44" y1="48" x2="40" y2="58"/></g>'};
+  const snow = {label:'Snow', body: cloud.body + '<g stroke="#93c5fd" stroke-width="3"><line x1="24" y1="50" x2="24" y2="58"/><line x1="24" y1="54" x2="20" y2="54"/><line x1="24" y1="54" x2="28" y2="54"/><line x1="38" y1="50" x2="38" y2="58"/><line x1="38" y1="54" x2="34" y2="54"/><line x1="38" y1="54" x2="42" y2="54"/></g>'};
+  const drizzle = {label:'Drizzle', body: cloud.body + '<g stroke="#93c5fd" stroke-width="2"><line x1="26" y1="48" x2="24" y2="56"/><line x1="36" y1="48" x2="34" y2="56"/></g>'};
+  const thunder = {label:'Thunderstorm', body: cloud.body + '<polygon points="30,46 40,46 34,58 42,58 30,62 34,50" fill="#fbbf24"/>'};
+  const fog = {label:'Fog', body: cloud.body + '<g stroke="#cbd5e1" stroke-width="3"><line x1="16" y1="52" x2="48" y2="52"/><line x1="12" y1="58" x2="44" y2="58"/></g>'};
+  const sunCloud = {label:'Partly cloudy', body: '<circle cx="24" cy="26" r="9" fill="#ffd166"/>' + cloud.body};
+
+  if([0].includes(code)) return svg(sun);
+  if([1,2].includes(code)) return svg(sunCloud);
+  if([3].includes(code)) return svg(cloud);
+  if([45,48].includes(code)) return svg(fog);
+  if([51,53,55,56,57].includes(code)) return svg(drizzle);
+  if([61,63,65,80,81,82].includes(code)) return svg(rain);
+  if([66,67,71,73,75,77,85,86].includes(code)) return svg(snow);
+  if([95,96,99].includes(code)) return svg(thunder);
+  return svg(cloud);
+}
+function wxText(code){
+  const map = {
+    0:"Clear",1:"Mainly clear",2:"Partly cloudy",3:"Overcast",
+    45:"Fog",48:"Rime fog",
+    51:"Drizzle",53:"Drizzle",55:"Drizzle",56:"Freezing drizzle",57:"Freezing drizzle",
+    61:"Rain",63:"Rain",65:"Heavy rain",
+    66:"Freezing rain",67:"Freezing rain",
+    71:"Snow",73:"Snow",75:"Heavy snow",77:"Snow grains",
+    80:"Rain showers",81:"Rain showers",82:"Heavy showers",
+    85:"Snow showers",86:"Snow showers",
+    95:"Thunderstorm",96:"Thunderstorm hail",99:"Thunderstorm hail"
+  };
+  return map[code] || "—";
+}
+
+// ---------------- Geocoding (Nominatim) ----------------
+const NOMINATIM_EMAIL = ""; // optional
+let debounceTimer;
+$("#inp-city").addEventListener("input", () => {
+  clearTimeout(debounceTimer);
+  const q = $("#inp-city").value.trim();
+  const list = $("#srch-list");
+  if(!q){ list.classList.add("d-none"); list.innerHTML=""; return; }
+  debounceTimer = setTimeout(()=> findSuggestions(q), 350);
+});
+async function findSuggestions(q){
+  try{
+    if(state.strictNASA) return;
+    const base = "https://nominatim.openstreetmap.org/search";
+    const emailParam = NOMINATIM_EMAIL ? `&email=${encodeURIComponent(NOMINATIM_EMAIL)}` : "";
+    const url = `${base}?format=json&addressdetails=0&limit=8&q=${encodeURIComponent(q)}${emailParam}`;
+    const res = await fetch(url, { headers: { "Accept":"application/json" } });
+    if(!res.ok) throw new Error("Geocoding failed");
+    const arr = await res.json();
+    const list = $("#srch-list"); list.innerHTML="";
+    if(!arr.length){ list.classList.add("d-none"); return; }
+    arr.forEach(item=>{
+      const btn = document.createElement("button");
+      btn.type="button"; btn.className="list-group-item list-group-item-action";
+      btn.textContent = item.display_name;
+      btn.addEventListener("click", ()=>{
+        setLocation(+item.lat, +item.lon, item.display_name, true);
+        list.classList.add("d-none"); list.innerHTML="";
+      });
+      list.appendChild(btn);
+    });
+    list.classList.remove("d-none");
+  }catch(e){ console.warn(e); }
+}
+
+// ---------------- Map (Leaflet + NASA + Esri labels) ----------------
+let marker;
+let allowFallback = true;
+
+// Zoom 18 tak, taake city labels clearly aayen
+const map = L.map('map', { center:[24.8607,67.0011], zoom:5, minZoom:1, maxZoom:18 });
+
+// NASA GIBS (BlueMarble) — strict mode me yahi
+const gibsUrl = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief/default/2013-07-09/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpg";
+const gibs = L.tileLayer(gibsUrl, { attribution:'NASA GIBS', maxZoom:8, crossOrigin:true });
+
+// Esri World Imagery (satellite) — names ke sath labels overlay hoga
+const esriImagery = L.tileLayer(
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  { attribution: 'Esri, Maxar, Earthstar Geographics, USDA, USGS, AeroGRID, IGN, and the GIS User Community', maxZoom:19 }
+);
+
+// Esri place labels (transparent overlay)
+map.createPane('labels');                    // custom pane
+map.getPane('labels').classList.add('leaflet-labels-pane');
+const esriLabels = L.tileLayer(
+  "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+  { attribution: 'Esri', maxZoom:19, pane:'labels' }
+);
+
+// OSM fallback / optional base
+const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+  { attribution:"© OSM contributors", maxZoom:19 }
+);
+
+// Default view: Esri Imagery + labels (strict NASA off)
+esriImagery.addTo(map);
+esriLabels.addTo(map);
+
+// Agar GIBS load hi na ho to OSM pe fallback (sirf jab strict off ho)
+let gibsLoadedAnyTile = false;
+gibs.on("tileload", ()=>{ gibsLoadedAnyTile = true; });
+gibs.on("tileerror", ()=>{ if(allowFallback && !map.hasLayer(osm)) osm.addTo(map); });
+setTimeout(()=>{ if(!gibsLoadedAnyTile && allowFallback && !map.hasLayer(osm)) osm.addTo(map); }, 2500);
+
+// Marker & interactions
+marker = L.marker([24.8607,67.0011], { draggable:true }).addTo(map);
+marker.on("dragend", e=>{ const p=e.target.getLatLng(); setLocation(+p.lat, +p.lng, "Map pin", true); });
+map.on("click", e=>{ setLocation(+e.latlng.lat, +e.latlng.lng, "Map pin", true); });
+window.addEventListener("resize", ()=> map.invalidateSize());
+
+// Layer control (user toggle)
+const baseMaps = {
+  "Esri World Imagery": esriImagery,
+  "NASA BlueMarble": gibs,
+  "OpenStreetMap": osm
+};
+const overlays = {
+  "Place labels (Esri)": esriLabels
+};
+L.control.layers(baseMaps, overlays, { collapsed:true }).addTo(map);
+
+// ---------------- UI init ----------------
+(function initUI(){
+  $("#inp-lat").value = state.lat;
+  $("#inp-lon").value = state.lon;
+  $("#inp-date").value = state.dateISO;
+  $("#lbl-place").textContent = state.label;
+  updateThresholdLabels();
+})();
+
+// ---------------- Events ----------------
+$("#btn-theme").addEventListener("click", ()=>{
+  const html=document.documentElement; html.dataset.bsTheme = (html.dataset.bsTheme==="dark" ? "light" : "dark");
+  setTimeout(()=> map.invalidateSize(), 200);
+});
+
+$("#chk-units").addEventListener("change", (e)=>{
+  state.unitsC = !!e.target.checked; $("#lbl-units").textContent = state.unitsC?"°C":"°F";
+  updateThresholdLabels();
+  drawHist();
+  if(state.weather) renderWeather(state.weather);
+});
+
+$("#sel-wind").addEventListener("change", (e)=>{
+  state.windUnit = e.target.value; updateThresholdLabels(); updateStats(); drawBar(); drawLine();
+  if(state.weather) renderWeather(state.weather);
+});
+
+// Strict NASA-only (disables live weather, shows NASA latest daily)
+$("#chk-strict").addEventListener("change", (e)=>{
+  state.strictNASA = !!e.target.checked;
+  allowFallback = !state.strictNASA;
+
+  const wrap = document.getElementById('srch-wrap'); if(wrap) wrap.style.display = state.strictNASA ? 'none' : '';
+  if(state.strictNASA && map.hasLayer(osm)) map.removeLayer(osm);
+  fetchWeather(); // refresh current weather block according to mode
+});
+
+$("#inp-lat").addEventListener("input", e=>{ const v=+e.target.value; if(isFinite(v)) setLocation(v, state.lon); });
+$("#inp-lon").addEventListener("input", e=>{ const v=+e.target.value; if(isFinite(v)) setLocation(state.lat, v); });
+$("#inp-window").addEventListener("input", e=>{ state.windowDays=Math.max(0, Math.min(30, +e.target.value||0)); autoRun(); });
+$("#inp-date").addEventListener("input", e=>{ state.dateISO=e.target.value; autoRun(); });
+
+$("#rng-hot").addEventListener("input", e=>{ state.thrHotC = toC(+e.target.value); updateThresholdLabels(); updateStats(); drawBar(); drawLine(); drawHist(); });
+$("#rng-cold").addEventListener("input", e=>{ state.thrColdC = toC(+e.target.value); updateThresholdLabels(); updateStats(); drawBar(); drawLine(); drawHist(); });
+$("#rng-wind").addEventListener("input", e=>{ state.thrWindMS = toMS(+e.target.value); updateThresholdLabels(); updateStats(); drawBar(); drawLine(); });
+$("#rng-wet").addEventListener("input", e=>{ state.thrWetMM = +e.target.value; $("#lbl-wet").textContent = state.thrWetMM.toFixed(0); updateStats(); drawBar(); drawLine(); });
+$("#rng-hi").addEventListener("input", e=>{ state.thrHIC = toC(+e.target.value); updateThresholdLabels(); updateStats(); drawBar(); drawLine(); drawHist(); });
+
+$$('.badge[data-preset]').forEach(b=>{
+  b.addEventListener('click', e=>{
+    const k=e.target.dataset.preset;
+    if(k==='heat'){ state.thrHotC=35; state.thrHIC=40; }
+    else if(k==='rain'){ state.thrWetMM=20; }
+    else if(k==='wind'){ state.thrWindMS=10; }
+    else if(k==='cold'){ state.thrColdC=-5; }
+    else { state.thrHotC=32.2; state.thrColdC=0; state.thrWindMS=8; state.thrWetMM=10; state.thrHIC=38; }
+    syncSlidersFromState(); updateThresholdLabels(); updateStats(); drawBar(); drawLine(); drawHist();
+  });
+});
+
+$("#btn-run").addEventListener("click", runCompute);
+$("#btn-run-2").addEventListener("click", runCompute);
+$("#btn-reset").addEventListener("click", ()=>{
+  state.sample=[]; updateStats(); destroyCharts();
+  $("#summary").textContent = "—";
+});
+
+// Tabs
+$("#tablist").addEventListener("click", (e)=>{
+  if(e.target.tagName!=="BUTTON") return;
+  e.preventDefault();
+  $("#tablist .nav-link.active")?.classList.remove("active"); e.target.classList.add("active");
+  const tgt=e.target.dataset.target; ["tab-prob","tab-trend","tab-hist"].forEach(id=> $("#"+id).classList.toggle("d-none", id!==tgt));
+});
+
+// Downloads
+$("#dl-csv").addEventListener("click", ()=> state.sample.length && state.lastMeta && downloadBlob(toCSVWithMeta(state.sample, state.lastMeta),"nasa_power_sample.csv","text/csv"));
+$("#dl-json").addEventListener("click", ()=> state.sample.length && state.lastMeta && downloadBlob(JSON.stringify({meta:state.lastMeta, rows:state.sample},null,2),"nasa_power_sample.json","application/json"));
+$("#dl-bar").addEventListener("click", ()=> saveCanvasPNG(document.getElementById("chart-bar"),"probabilities.png"));
+$("#dl-line").addEventListener("click", ()=> saveCanvasPNG(document.getElementById("chart-line"),"trends.png"));
+$("#dl-hist").addEventListener("click", ()=> saveCanvasPNG(document.getElementById("chart-hist"),"tmax_hist.png"));
+function saveCanvasPNG(canvas,name){ if(!canvas) return; const url=canvas.toDataURL("image/png"); const a=document.createElement("a"); a.href=url; a.download=name; a.click(); }
+
+// ---------------- AUTO-RUN (debounced) ----------------
+function autoRun(){
+  if(state.autoTimer) clearTimeout(state.autoTimer);
+  state.autoTimer = setTimeout(()=> runCompute(), 600);
+}
+
+// ---------------- Conversions for sliders display ----------------
+function toC(val){ return state.unitsC ? val : FtoC(val); }
+function toF(val){ return state.unitsC ? CtoF(val) : val; }
+function toMS(val){ return state.windUnit==='mps' ? val : kmhToMs(val); }
+function toKmh(val){ return state.windUnit==='kmh' ? val : msToKmh(val); }
+
+function updateThresholdLabels(){
+  const hotDisp = state.unitsC ? state.thrHotC : CtoF(state.thrHotC);
+  const coldDisp = state.unitsC ? state.thrColdC : CtoF(state.thrColdC);
+  const hiDisp = state.unitsC ? state.thrHIC : CtoF(state.thrHIC);
+  const windDisp = state.windUnit==='mps' ? state.thrWindMS : msToKmh(state.thrWindMS);
+
+  $("#lbl-hot").textContent = (isFinite(hotDisp)?hotDisp:0).toFixed(1);
+  $("#lbl-cold").textContent = (isFinite(coldDisp)?coldDisp:0).toFixed(1);
+  $("#lbl-hi").textContent = (isFinite(hiDisp)?hiDisp:0).toFixed(1);
+  $("#lbl-wind").textContent = (isFinite(windDisp)?windDisp:0).toFixed(1);
+  $("#lbl-hot-unit").textContent = state.unitsC?"°C":"°F";
+  $("#lbl-cold-unit").textContent = state.unitsC?"°C":"°F";
+  $("#lbl-hi-unit").textContent = state.unitsC?"°C":"°F";
+  $("#lbl-wind-unit").textContent = state.windUnit==='mps'?"m/s":"km/h";
+}
+
+function syncSlidersFromState(){
+  $("#rng-hot").value = state.unitsC ? state.thrHotC : CtoF(state.thrHotC);
+  $("#rng-cold").value = state.unitsC ? state.thrColdC : CtoF(state.thrColdC);
+  $("#rng-wind").value = state.windUnit==='mps' ? state.thrWindMS : msToKmh(state.thrWindMS);
+  $("#rng-wet").value = state.thrWetMM;
+  $("#rng-hi").value = state.unitsC ? state.thrHIC : CtoF(state.thrHIC);
+}
+
+// ---------------- Core: NASA POWER fetch + compute (historical odds) ----------------
+function buildMeta(url){
+  return {
+    source: "NASA POWER temporal/daily/point",
+    url,
+    variables: ["T2M_MAX","T2M_MIN","WS10M","PRECTOTCORR","RH2M"],
+    units: { T2M_MAX:"°C", T2M_MIN:"°C", WS10M:"m/s", PRECTOTCORR:"mm/day", RH2M:"%" },
+    location: { lat: state.lat, lon: state.lon },
+    targetDate: state.dateISO,
+    windowDays: state.windowDays,
+    thresholds: { hot_C: state.thrHotC, cold_C: state.thrColdC, wind_mps: state.thrWindMS, wet_mm: state.thrWetMM, hi_C: state.thrHIC },
+    retrievedAt: new Date().toISOString(),
+    disclaimer: "NASA does not endorse any non-U.S. Government entity and is not responsible for information on non-U.S. Government websites."
+  };
+}
+
+async function runCompute(){
+  try{
+    setProgress(12);
+    const vars=["T2M_MAX","T2M_MIN","WS10M","PRECTOTCORR","RH2M"];
+    const start="19810101";
+    const end=new Date().toISOString().slice(0,10).split("-").join("");
+    const url=`https://power.larc.nasa.gov/api/temporal/daily/point?parameters=${vars.join(",")}&community=SB&longitude=${state.lon}&latitude=${state.lat}&start=${start}&end=${end}&format=JSON`;
+
+    const res=await fetch(url,{ headers:{ Accept:"application/json" }});
+    if(!res.ok) throw new Error("POWER API error "+res.status);
+    setProgress(55);
+    const data=await res.json();
+    const p = data?.properties?.parameter || {};
+    const sampleRef = p[vars[0]] || {};
+    const keys = Object.keys(sampleRef);
+    if(!keys.length) throw new Error("No data returned for this location/date window.");
+
+    const rows = keys.map(d=>({
+      date:d,
+      tmax: p.T2M_MAX?.[d] ?? null,
+      tmin: p.T2M_MIN?.[d] ?? null,
+      wind: p.WS10M?.[d] ?? null,
+      precip: p.PRECTOTCORR?.[d] ?? null,
+      rh: p.RH2M?.[d] ?? null
+    }));
+
+    const targetDOY = doy(new Date(state.dateISO));
+    const filtered = rows.filter(r=>{
+      const dt = parseYMD(r.date);
+      if(isNaN(dt)) return false;
+      const dy=doy(dt);
+      return Math.abs(wrapDiff(dy,targetDOY))<=state.windowDays;
+    });
+
+    filtered.forEach(r=>{ r.hi=(r.tmax!=null && r.rh!=null) ? heatIndexC(r.tmax, r.rh) : null; });
+
+    state.sample = filtered;
+    state.lastMeta = buildMeta(url);
+    updateStats(); drawBar(); drawLine(); drawHist();
+    setProgress(100);
+  }catch(err){
+    console.error(err);
+    alert(err.message || "Failed to fetch NASA POWER data");
+    state.sample = [];
+    updateStats();
+    destroyCharts();
+  }finally{
+    setTimeout(()=> setProgress(0,false), 700);
+  }
+}
+
+// ---------------- Current Weather (Open-Meteo live OR NASA latest daily) ----------------
+
+// ---------------- Current Weather (Open-Meteo live OR NASA latest daily) ----------------
+let weatherTimer = null;
+function scheduleWeatherFetch() {
+  if (weatherTimer) clearTimeout(weatherTimer);
+  weatherTimer = setTimeout(fetchWeather, 250);
+}
+
+async function fetchWeather() {
+  const note = $("#cw-note");
+  const icon = $("#cw-icon");
+  const temp = $("#cw-temp");
+  const desc = $("#cw-desc");
+  const extra = $("#cw-extra");
+  const fc = $("#cw-forecast");
+
+  // reset display
+  icon.innerHTML =
+    '<div class="spinner-border spinner-border-sm text-info" role="status" aria-label="Loading"></div>';
+  temp.textContent = "—";
+  desc.textContent = state.strictNASA
+    ? "Latest NASA daily"
+    : "Fetching live weather…";
+  extra.textContent = "—";
+  fc.innerHTML = "";
+
+  try {
+    // 🌍 Strict NASA-only (latest daily data)
+    if (state.strictNASA) {
+      const today = new Date();
+      const end = today.toISOString().slice(0, 10).split("-").join("");
+      const startDt = new Date(today.getTime() - 7 * 86400000);
+      const start = startDt
+        .toISOString()
+        .slice(0, 10)
+        .split("-")
+        .join("");
+
+      const url = `https://power.larc.nasa.gov/api/temporal/daily/point?parameters=T2M_MAX,T2M_MIN,WS10M,RH2M&community=SB&longitude=${state.lon}&latitude=${state.lat}&start=${start}&end=${end}&format=JSON`;
+
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new Error("NASA latest fetch failed");
+
+      const data = await res.json();
+      const P = data?.properties?.parameter || {};
+      const keys = Object.keys(P?.T2M_MAX || {}).sort();
+      if (!keys.length) throw new Error("No recent NASA values.");
+
+      const last = keys[keys.length - 1];
+      const tmax = P.T2M_MAX?.[last];
+      const tmin = P.T2M_MIN?.[last];
+      const wind = P.WS10M?.[last];
+      const rh = P.RH2M?.[last];
+
+      state.weather = {
+        source: "nasa",
+        current: { tC: tmax, desc: `Latest daily max/min`, rh, wind },
+        daily: [],
+      };
+
+      icon.innerHTML = wxIcon(2);
+      temp.textContent =
+        fmtTempC(tmax) +
+        (isFinite(tmin) ? ` (${fmtTempC(tmin)} min)` : "");
+      desc.textContent = `NASA daily (UTC date ${last})`;
+      extra.textContent = `${
+        isFinite(rh) ? rh + "% RH · " : ""
+      }${isFinite(wind) ? fmtWind(wind) : ""}`;
+      note.textContent =
+        "Strict mode: Showing latest NASA daily values (not real-time).";
+      return; // stop here, skip Open-Meteo part
+    }
+
+    // ☀️ Open-Meteo live weather (default)
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${state.lat}&longitude=${state.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&forecast_days=5&timezone=auto`;
+    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error("Live weather fetch failed");
+
+    const data = await res.json();
+    const cur = data?.current || {};
+    const daily = data?.daily || {};
+
+    state.weather = {
+      source: "open-meteo",
+      current: {
+        tC: cur.temperature_2m,
+        rh: cur.relative_humidity_2m,
+        wind: cur.wind_speed_10m,
+        code: cur.weather_code,
+      },
+      daily,
+    };
+
+    renderWeather(state.weather);
+    note.textContent =
+      "Live: Open-Meteo (non-NASA). Toggle “Strict NASA-only inputs” to disable.";
+  } catch (err) {
+    console.warn(err);
+    icon.innerHTML = wxIcon(3);
+    temp.textContent = "—";
+    desc.textContent = "Weather unavailable";
+    extra.textContent = "";
+  }
+}
+
+
+function renderWeather(wx){
+  const icon = $("#cw-icon"); const temp = $("#cw-temp"); const desc = $("#cw-desc"); const extra = $("#cw-extra");
+  const fc = $("#cw-forecast");
+  if(wx?.source==='open-meteo'){
+    icon.innerHTML = wxIcon(wx.current.code||3);
+    temp.textContent = fmtTempC(wx.current.tC);
+    desc.textContent = wxText(wx.current.code||3);
+    extra.textContent = `${wx.current.rh!=null? wx.current.rh+'% RH · ' : ''}${wx.current.wind!=null? fmtWind(wx.current.wind): ''}`;
+
+    fc.innerHTML = "";
+    const days = wx.daily?.time || [];
+    for(let i=0;i<days.length;i++){
+      const d = days[i];
+      const code = wx.daily.weather_code?.[i];
+      const tmax = wx.daily.temperature_2m_max?.[i];
+      const tmin = wx.daily.temperature_2m_min?.[i];
+      const day = new Date(d+"T00:00:00Z").toLocaleDateString(undefined,{weekday:'short'});
+      const tile = document.createElement("div");
+      tile.className = "wx-tile";
+      tile.innerHTML = `
+        <div class="d">${day}</div>
+        ${wxIcon(code||3)}
+        <div class="t">${fmtTempRangeC(tmin,tmax)}</div>
+      `;
+      fc.appendChild(tile);
+    }
+  }else if(wx?.source==='nasa'){
+    // already handled in fetchWeather strict block
+  }
+}
+
+// ---------------- Stats & Charts ----------------
+function percent(k,n){ if(n<=0) return "0.0%"; return (Math.round((k/n)*1000)/10).toFixed(1)+"%"; }
+
+function updateStats(){
+  const s=state.sample, n=s.length||0;
+  const hot = s.filter(r=> r.tmax!=null && r.tmax>=state.thrHotC).length;
+  const cold= s.filter(r=> r.tmin!=null && r.tmin<=state.thrColdC).length;
+  const wind= s.filter(r=> r.wind!=null && r.wind>=state.thrWindMS).length;
+  const wet = s.filter(r=> r.precip!=null && r.precip>=state.thrWetMM).length;
+  const hii = s.filter(r=> r.hi!=null && r.hi>=state.thrHIC).length;
+
+  $("#v-hot").textContent = percent(hot,Math.max(n,1));
+  $("#v-cold").textContent = percent(cold,Math.max(n,1));
+  $("#v-wind").textContent = percent(wind,Math.max(n,1));
+  $("#v-wet").textContent = percent(wet,Math.max(n,1));
+  $("#v-hi").textContent = percent(hii,Math.max(n,1));
+
+  const el = document.getElementById('summary'); 
+  if(!n){ el.textContent = "No historical rows matched the selected date window."; return; }
+
+  const pairs = [
+    ["Very Hot", hot], ["Very Cold", cold], ["Very Windy", wind], ["Very Wet", wet], ["Uncomfortable", hii]
+  ].sort((a,b)=> b[1]-a[1]);
+
+  const best = pairs[0];
+  el.textContent = `Around ${state.dateISO} (±${state.windowDays}d) near ${state.label||'selected point'}, the most likely "very" condition is ${best[0]} at ${percent(best[1],n)}.`;
+}
+
+function destroyCharts(){ 
+  for(const k of ["bar","line","hist"]) { 
+    if(state.charts[k]){ 
+      try{ state.charts[k].destroy(); }catch{} 
+      state.charts[k]=null; 
+    } 
+  } 
+}
+
+function drawBar(){
+  const s=state.sample, n=s.length||0;
+  if(!n){ if(state.charts.bar){ state.charts.bar.destroy(); state.charts.bar=null; } return; }
+  const hot = s.filter(r=> r.tmax!=null && r.tmax>=state.thrHotC).length;
+  const cold= s.filter(r=> r.tmin!=null && r.tmin<=state.thrColdC).length;
+  const wind= s.filter(r=> r.wind!=null && r.wind>=state.thrWindMS).length;
+  const wet = s.filter(r=> r.precip!=null && r.precip>=state.thrWetMM).length;
+  const hii = s.filter(r=> r.hi!=null && r.hi>=state.thrHIC).length;
+  const v = (x)=> n? Math.round((x/n)*1000)/10 : 0;
+  if(state.charts.bar) state.charts.bar.destroy();
+  const ctx = document.getElementById("chart-bar");
+  if(!ctx) return;
+  state.charts.bar = new Chart(ctx,{
+    type:"bar",
+    data:{ labels:["Very Hot","Very Cold","Very Windy","Very Wet","Uncomfortable"], datasets:[{ data:[v(hot),v(cold),v(wind),v(wet),v(hii)] }] },
+    options:{ responsive:true, plugins:{ legend:{display:false}}, scales:{ y:{ suggestedMax:100, ticks:{ callback:v=>v+"%" } } } }
+  });
+}
+
+function drawLine(){
+  const s=state.sample, n=s.length||0;
+  if(!n){ if(state.charts.line){ state.charts.line.destroy(); state.charts.line=null; } return; }
+  const buckets={};
+  s.forEach(r=>{
+    const y=+r.date.slice(0,4); const dec=Math.floor(y/10)*10;
+    (buckets[dec] ||= { n:0, hot:0,cold:0,wind:0,wet:0,hi:0 }).n++;
+    if(r.tmax!=null && r.tmax>=state.thrHotC) buckets[dec].hot++;
+    if(r.tmin!=null && r.tmin<=state.thrColdC) buckets[dec].cold++;
+    if(r.wind!=null && r.wind>=state.thrWindMS) buckets[dec].wind++;
+    if(r.precip!=null && r.precip>=state.thrWetMM) buckets[dec].wet++;
+    if(r.hi!=null && r.hi>=state.thrHIC) buckets[dec].hi++;
+  });
+  const labels=Object.keys(buckets).sort();
+  if(!labels.length){ if(state.charts.line){ state.charts.line.destroy(); state.charts.line=null; } return; }
+  const mk=k=> labels.map(d=> +(buckets[d][k]/buckets[d].n*100).toFixed(1));
+  if(state.charts.line) state.charts.line.destroy();
+  const ctx = document.getElementById("chart-line");
+  if(!ctx) return;
+  state.charts.line = new Chart(ctx,{
+    type:"line",
+    data:{ labels, datasets:[
+      { label:"Very Hot", data:mk("hot") },
+      { label:"Very Cold", data:mk("cold") },
+      { label:"Very Windy", data:mk("wind") },
+      { label:"Very Wet", data:mk("wet") },
+      { label:"Uncomfortable", data:mk("hi") },
+    ]},
+    options:{ responsive:true, plugins:{ legend:{ position:"bottom" } }, scales:{ y:{ suggestedMax:100, ticks:{ callback:v=>v+"%" } } } }
+  });
+}
+
+function drawHist(){
+  const tmax=state.sample.map(r=>r.tmax).filter(x=>x!=null);
+  if(!tmax.length){ if(state.charts.hist){ state.charts.hist.destroy(); state.charts.hist=null; } return; }
+  const arr = state.unitsC ? tmax : tmax.map(CtoF);
+  const min = Math.floor(Math.min(...arr)), max = Math.ceil(Math.max(...arr)), bin=2;
+  const bins=[]; 
+  for(let v=min; v<=max; v+=bin) bins.push({label:`${v}-${v+bin}`, count:0});
+  arr.forEach(t=>{ const i=Math.min(bins.length-1, Math.floor((t-min)/bin)); bins[i].count++; });
+  if(state.charts.hist) state.charts.hist.destroy();
+  const ctx = document.getElementById("chart-hist");
+  if(!ctx) return;
+  state.charts.hist = new Chart(ctx,{
+    type:"bar",
+    data:{ labels:bins.map(b=>b.label), datasets:[{ data:bins.map(b=>b.count) }] },
+    options:{ responsive:true, plugins:{ legend:{ display:false } }, scales:{ y:{ beginAtZero:true } } }
+  });
+}
+
+// Map + Historical odds + Weather initial kick
+function setLocation(lat, lon, label="", auto=false){
+  if(isFinite(lat) && isFinite(lon) && lat<=90 && lat>=-90 && lon<=180 && lon>=-180){
+    state.lat = lat; state.lon = lon; if(label) state.label = label;
+    $("#inp-lat").value = state.lat.toFixed(4);
+    $("#inp-lon").value = state.lon.toFixed(4);
+    $("#lbl-place").textContent = state.label || "Selected point";
+    if(marker){ marker.setLatLng([state.lat, state.lon]); }
+    map.setView([state.lat, state.lon], Math.max(map.getZoom(), 3));
+    if(auto){ autoRun(); scheduleWeatherFetch(); }
+  }else{
+    alert("Please provide valid latitude (−90..90) and longitude (−180..180).");
+  }
+}
+
+// Kick a first compute so user sees something
+setLocation(state.lat, state.lon, "Karachi (default)", true);
+fetchWeather();
+
+</script>
+</body>
+</html>
